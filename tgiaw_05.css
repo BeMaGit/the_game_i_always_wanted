@@ -1,0 +1,281 @@
+body {
+    margin: 0;
+    overflow: hidden;
+    background-color: #000000;
+    color: white;
+    font-family: 'Inter', sans-serif;
+}
+canvas {
+    display: block;
+    cursor: default;
+}
+#info {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 12px 16px;
+    background: rgba(0, 8, 28, 0.82);
+    border: 1px solid rgba(0, 180, 255, 0.22);
+    border-radius: 10px;
+    max-width: 300px;
+    z-index: 10;
+    box-shadow: 0 0 30px rgba(0, 100, 255, 0.1), inset 0 0 20px rgba(0, 0, 40, 0.4);
+    backdrop-filter: blur(8px);
+}
+h1 {
+    margin-top: 0;
+}
+.control-group {
+    margin-top: 15px;
+}
+.slider {
+    width: 100%;
+    cursor: pointer;
+}
+#orbit-prompt {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 15px 25px;
+    background: rgba(0, 255, 100, 0.12);
+    border: 1px solid rgba(0, 255, 100, 0.8);
+    border-radius: 10px;
+    color: white;
+    font-size: 1.2em;
+    text-align: center;
+    display: none;
+    z-index: 20;
+    text-shadow: 0 0 12px rgba(0, 255, 100, 0.7);
+    animation: orbit-pulse 2s ease-in-out infinite;
+}
+@keyframes orbit-pulse {
+    0%, 100% { box-shadow: 0 0 15px rgba(0, 255, 100, 0.25), 0 0 35px rgba(0, 255, 100, 0.08); }
+    50%       { box-shadow: 0 0 25px rgba(0, 255, 100, 0.5),  0 0 55px rgba(0, 255, 100, 0.18); }
+}
+#orbit-mode-indicator {
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 20px;
+    background: rgba(0, 100, 200, 0.7);
+    border: 1px solid rgba(80, 180, 255, 0.5);
+    border-radius: 8px;
+    color: white;
+    font-weight: bold;
+    display: none;
+    z-index: 20;
+    text-shadow: 0 0 10px rgba(100, 200, 255, 0.9);
+    box-shadow: 0 0 20px rgba(0, 150, 255, 0.5), inset 0 0 10px rgba(0, 80, 180, 0.3);
+    letter-spacing: 0.05em;
+}
+#ui-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.planet-label {
+    position: absolute;
+    display: none;
+    background: rgba(0, 8, 28, 0.85);
+    border: 1px solid rgba(0, 180, 255, 0.35);
+    color: white;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    white-space: nowrap;
+    transform: translate(-50%, 20px);
+    box-shadow: 0 0 12px rgba(0, 180, 255, 0.2);
+    line-height: 1.5;
+}
+
+/* Lander Game Styles */
+#lander-game-overlay, #wormhole-game-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: #000;
+    display: none;
+    z-index: 100;
+}
+#lander-surface {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: 20vh;
+    display: flex;
+    align-items: flex-end;
+}
+.terrain-segment {
+    flex-grow: 1;
+    background-color: #888;
+    border-top: 2px solid rgba(255, 255, 255, 0.35);
+    transition: background-color 0.3s;
+}
+.landing-pad {
+    background-color: #00ff00 !important;
+    height: 20px !important;
+}
+#lander {
+    position: absolute;
+    width: 50px;
+    height: 60px;
+    transform: translateX(-50%);
+    transition: transform 0.2s linear;
+}
+#lander-body {
+    position: absolute;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 30px;
+    height: 30px;
+    background-color: transparent;
+    border: 2px solid #ccc;
+    box-sizing: border-box;
+}
+.lander-leg {
+    position: absolute;
+    bottom: 10px;
+    width: 4px;
+    height: 5px;
+    background-color: #aaa;
+    transition: all 0.5s ease;
+    transform-origin: top center;
+}
+.lander-leg.left {
+    left: 8px;
+}
+.lander-leg.right {
+    right: 8px;
+}
+.lander-leg.extended {
+    height: 15px;
+    bottom: 0px;
+}
+.lander-leg.left.extended {
+    transform: rotate(30deg);
+}
+.lander-leg.right.extended {
+    transform: rotate(-30deg);
+}
+#lander-dish {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 20px;
+    height: 20px;
+    transform-style: preserve-3d;
+    transform: translateX(-50%);
+    animation: rotateDish 4s linear infinite;
+}
+#lander-dish::before {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 2px;
+    height: 10px;
+    background-color: #ccc;
+}
+#lander-dish::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 20px;
+    height: 10px;
+    background-color: #fff;
+    border-radius: 10px 10px 0 0;
+}
+@keyframes rotateDish {
+    from { transform: translateX(-50%) rotateY(0deg); }
+    to { transform: translateX(-50%) rotateY(360deg); }
+}
+#lander-thruster {
+    position: absolute;
+    bottom: 0px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 10px;
+    height: 15px;
+    background: linear-gradient(to bottom, #fff 0%, #ffaa00 40%, transparent 100%);
+    border-radius: 0 0 5px 5px;
+    box-shadow: 0 0 10px 3px rgba(255, 150, 0, 0.6);
+    display: none;
+}
+#lander-ui {
+    position: absolute;
+    top: 20px;
+    right: 20px;
+    color: white;
+    font-size: 1.1em;
+    text-align: right;
+    background: rgba(0, 8, 28, 0.75);
+    border: 1px solid rgba(0, 180, 255, 0.2);
+    border-radius: 8px;
+    padding: 10px 14px;
+    box-shadow: 0 0 20px rgba(0, 100, 255, 0.1);
+    backdrop-filter: blur(6px);
+    font-family: 'Courier New', monospace;
+    text-shadow: 0 0 8px rgba(100, 200, 255, 0.5);
+}
+#lander-message, #wormhole-message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 2.2em;
+    font-weight: bold;
+    color: white;
+    display: none;
+    text-shadow: 0 0 20px rgba(255,255,255,0.8), 0 0 50px rgba(255,255,255,0.3);
+    letter-spacing: 0.08em;
+    text-align: center;
+}
+#astronaut {
+    position: absolute;
+    width: 10px;
+    height: 20px;
+    background-color: white;
+    display: none;
+    transition: all 1s ease-in-out;
+}
+
+/* Scanner Game Styles */
+#scanner-game-overlay {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 4, 12, 0.92);
+    display: none;
+    z-index: 100;
+}
+#scanner-canvas {
+    display: block;
+}
+#scanner-message {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 2.2em;
+    font-weight: bold;
+    color: white;
+    display: none;
+    text-shadow: 0 0 20px rgba(0, 255, 150, 0.9), 0 0 50px rgba(0, 255, 150, 0.3);
+    letter-spacing: 0.08em;
+    text-align: center;
+    pointer-events: none;
+}

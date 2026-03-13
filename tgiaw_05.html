@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Procedural Solar System with Spacecraft</title>
+    <link rel="stylesheet" href="tgiaw_05.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <div id="info">
+        <h1>2D Procedural Solar System</h1>
+        <p>A new system is generated on each refresh.</p>
+        <div class="control-group">
+            <p><b>Inventory:</b></p>
+            <ul>
+                <li>Fuel: <span id="inventory-fuel">0</span></li>
+                <li>Warp Crystals: <span id="inventory-crystals">0</span></li>
+                <li>Wormhole: <span id="wormhole-progress">0</span>/5 crystals needed</li>
+            </ul>
+        </div>
+        <div class="control-group">
+            <p><b>Spacecraft Controls:</b></p>
+            <ul>
+                <li><b>&uarr; / &darr; Arrows:</b> Move Ship</li>
+                <li><b>&larr; / &rarr; Arrows:</b> Rotate</li>
+                <li><b>Enter:</b> Enter orbit / Launch shuttle / Enter Wormhole</li>
+                 <li><b>Scroll Wheel:</b> Zoom</li>
+            </ul>
+            <p><b>Speed:</b> <span id="ship-speed">0.00</span></p>
+        </div>
+        <div class="control-group">
+            <label for="thrust-slider">Engine Power: <span id="thrust-value">1.0</span>x</label>
+            <input type="range" id="thrust-slider" class="slider" min="0" max="4" step="0.1" value="1">
+        </div>
+        <div class="control-group">
+            <label for="trajectory-slider">Length per Crystal: <span id="trajectory-value">30</span></label>
+            <input type="range" id="trajectory-slider" class="slider" min="10" max="200" step="10" value="30">
+        </div>
+        <div class="control-group">
+            <label for="sim-rate-slider">Simulation Rate: <span id="sim-rate-value">0.10</span>x</label>
+            <input type="range" id="sim-rate-slider" class="slider" min="0" max="0.5" step="0.05" value="0.1">
+        </div>
+    </div>
+
+    <div id="orbit-prompt"></div>
+    <div id="orbit-mode-indicator">Orbit Mode Engaged</div>
+    <div id="ui-overlay"></div>
+
+    <!-- Lander Game -->
+    <div id="lander-game-overlay">
+        <div id="lander-surface"></div>
+        <div id="lander">
+            <div id="lander-dish"></div>
+            <div id="lander-body"></div>
+            <div id="lander-leg-left" class="lander-leg left"></div>
+            <div id="lander-leg-right" class="lander-leg right"></div>
+            <div id="lander-thruster"></div>
+        </div>
+        <div id="lander-ui">
+            <p>Altitude: <span id="lander-altitude">0</span> m</p>
+            <p>Velocity: <span id="lander-velocity">0.0</span> m/s</p>
+            <p>Fuel: <span id="lander-fuel">100</span></p>
+        </div>
+        <div id="lander-message"></div>
+        <div id="astronaut"></div>
+    </div>
+
+    <!-- Wormhole Game -->
+    <div id="wormhole-game-overlay">
+        <canvas id="wormhole-canvas"></canvas>
+        <div id="wormhole-message"></div>
+    </div>
+
+    <!-- Scanner Game -->
+    <div id="scanner-game-overlay">
+        <canvas id="scanner-canvas"></canvas>
+        <div id="scanner-message"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+            }
+        }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+
+// --- Global State ---
+let gameMode = 'solarSystem'; // 'solarSystem', 'lander', or 'wormhole'
+let scene, camera, renderer, clock, sun, wormhole;
+let wormholeOuterRing, wormholeInnerRing, wormholeGlow;
+let spacecraft, thruster, hudGroup, velocityVectorLine, scanningRing;
+let shipSpeedElement, thrustValueElement, trajectoryValueElement, simRateValueElement, orbitPromptElement, orbitModeIndicatorElement, uiOverlayElement;
+let inventoryFuelElement, inventoryCrystalsElement;
+const celestialBodies = [];
+const hudIndicators = [];
+const frustumSize = 1000;
+let simulationSpeed = 0.1;
+let totalTime = 0;
+let thrustMultiplier = 1.0;
+
+// Lander Game State
+let landerState = {
+    terrainSegments: []
+};
+const LANDER_GRAVITY = 15;
+const LANDER_THRUST = 40;
+const LANDER_MAX_SAFE_SPEED = 20;
+
+// Wormhole Game State
+let wormholeState = {};
+
+// Scanner Game State
+let scannerState = {};
+
+// Scanning variables
+let isScanning = false;
+let scanProgress = 0;
+const SCAN_DURATION = 3;
+
+// Orbit capture variables
+let closestOrbitableBody = null;
+const ORBIT_CAPTURE_DISTANCE = 100;
+let isOrbiting = false;
+let orbitTarget = null;
+let orbitRadius = 0;
+let orbitAngle = 0;
+let angularVelocity = 0;
+
+// Trajectory variables
+let trajectoryGroup;
+let trajectoryLine;
+const trajectoryPoints = [];
+let trajectoryLength = 300;
+let trajectoryUpdateCounter = 0;
+
+const G = 300;
+const SPACECRAFT_MASS = 1;
+const THRUST_FORCE = 600;
+const ROTATION_SPEED = 3.5;
+const HUD_RADIUS = 40;
+const keys = { ArrowUp: false, ArrowDown: false, ArrowLeft: false, ArrowRight: false, Enter: false };
+const FUEL_BURN_RATE = 20;
+const CRYSTAL_GOAL = 5;
+const LANDER_PHYSICS_SCALE = 5;
+let systemIndex = 0;
+const thrusterParticles = [];
+let particleMesh;
+const orbitLines = [];
+let wormholeProgressElement;
+
+function init() {
+    scene = new THREE.Scene();
+    clock = new THREE.Clock();
+
+    const aspect = window.innerWidth / window.innerHeight;
+    camera = new THREE.OrthographicCamera(frustumSize * aspect / -2, frustumSize * aspect / 2, frustumSize / 2, frustumSize / -2, 1, 2000);
+    camera.position.z = 1000;
+
+    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    shipSpeedElement = document.getElementById('ship-speed');
+    thrustValueElement = document.getElementById('thrust-value');
+    trajectoryValueElement = document.getElementById('trajectory-value');
+    simRateValueElement = document.getElementById('sim-rate-value');
+    orbitPromptElement = document.getElementById('orbit-prompt');
+    orbitModeIndicatorElement = document.getElementById('orbit-mode-indicator');
+    uiOverlayElement = document.getElementById('ui-overlay');
+    inventoryFuelElement = document.getElementById('inventory-fuel');
+    inventoryCrystalsElement = document.getElementById('inventory-crystals');
+    landerState.element = document.getElementById('lander');
+    landerState.thrusterElement = document.getElementById('lander-thruster');
+    landerState.surfaceElement = document.getElementById('lander-surface');
+    landerState.overlayElement = document.getElementById('lander-game-overlay');
+    landerState.legLeft = document.getElementById('lander-leg-left');
+    landerState.legRight = document.getElementById('lander-leg-right');
+    landerState.ui = {
+        altitude: document.getElementById('lander-altitude'),
+        velocity: document.getElementById('lander-velocity'),
+        fuel: document.getElementById('lander-fuel'),
+    };
+    landerState.messageElement = document.getElementById('lander-message');
+    landerState.astronautElement = document.getElementById('astronaut');
+
+    wormholeState.overlayElement = document.getElementById('wormhole-game-overlay');
+    wormholeState.canvas = document.getElementById('wormhole-canvas');
+    wormholeState.ctx = wormholeState.canvas.getContext('2d');
+    wormholeState.messageElement = document.getElementById('wormhole-message');
+
+    scannerState.overlayElement = document.getElementById('scanner-game-overlay');
+    scannerState.canvas = document.getElementById('scanner-canvas');
+    scannerState.ctx = scannerState.canvas.getContext('2d');
+    scannerState.messageElement = document.getElementById('scanner-message');
+
+    createNebula();
+    createStars();
+    createSun();
+    createPlanets();
+    createSpacecraft();
+    createHUD();
+    createTrajectory();
+    createWormhole();
+
+    window.addEventListener('resize', onWindowResize, false);
+    addShipControls();
+    addSimRateControl();
+    addThrustControl();
+    addTrajectoryControl();
+    addCameraControls();
+
+    wormholeProgressElement = document.getElementById('wormhole-progress');
+    inventoryFuelElement.textContent = spacecraft.userData.inventory.fuel;
+    createParticleSystem();
+    animate();
+}
+
+function generatePlanetName() {
+    const prefixes = ["Zor", "Xy", "Glar", "Kepler-", "Proxima-", "Alpha-"];
+    const suffixes = [" Prime", " VII", " B", " Ceti", " Major", " Minor"];
+    const numbers = ["18b", "452b", "9c", "22", "1138"];
+    return prefixes[Math.floor(Math.random() * prefixes.length)] + numbers[Math.floor(Math.random() * numbers.length)] + suffixes[Math.floor(Math.random() * suffixes.length)];
+}
+
+function createStars() {
+    const starVertices = [], starColors = [];
+    for (let i = 0; i < 5000; i++) {
+        starVertices.push(THREE.MathUtils.randFloatSpread(4000), THREE.MathUtils.randFloatSpread(4000), THREE.MathUtils.randFloat(-500, -100));
+        const r = Math.random();
+        if (r < 0.68) starColors.push(0.88, 0.92, 1.0);       // blue-white
+        else if (r < 0.88) starColors.push(1.0, 1.0, 0.9);    // warm white
+        else if (r < 0.96) starColors.push(1.0, 0.9, 0.5);    // yellow
+        else starColors.push(1.0, 0.45, 0.25);                 // orange-red giant
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starVertices, 3));
+    starGeo.setAttribute('color', new THREE.Float32BufferAttribute(starColors, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ vertexColors: true, size: 0.8 })));
+
+    // A handful of larger bright stars
+    const brightVerts = [], brightCols = [];
+    for (let i = 0; i < 120; i++) {
+        brightVerts.push(THREE.MathUtils.randFloatSpread(4000), THREE.MathUtils.randFloatSpread(4000), THREE.MathUtils.randFloat(-450, -110));
+        const c = new THREE.Color().setHSL(Math.random(), 0.4, 0.95);
+        brightCols.push(c.r, c.g, c.b);
+    }
+    const brightGeo = new THREE.BufferGeometry();
+    brightGeo.setAttribute('position', new THREE.Float32BufferAttribute(brightVerts, 3));
+    brightGeo.setAttribute('color', new THREE.Float32BufferAttribute(brightCols, 3));
+    scene.add(new THREE.Points(brightGeo, new THREE.PointsMaterial({ vertexColors: true, size: 2.2 })));
+}
+
+function createSun() {
+    const sunGeometry = new THREE.CircleGeometry(25, 64);
+    const sunMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 });
+    sun = new THREE.Mesh(sunGeometry, sunMaterial);
+    sun.userData = {
+        mass: 8000,
+        name: "Sol",
+        resources: { fuel: Infinity, warpCrystals: Infinity },
+        isScanned: true
+    };
+    // Corona glow layers (children so they scale/move with sun)
+    [
+        { r: 90, color: 0xff2200, opacity: 0.018 },
+        { r: 65, color: 0xff7700, opacity: 0.035 },
+        { r: 48, color: 0xffaa00, opacity: 0.06 },
+        { r: 35, color: 0xffee00, opacity: 0.11 },
+    ].forEach((g, i) => {
+        const gMesh = new THREE.Mesh(
+            new THREE.CircleGeometry(g.r, 64),
+            new THREE.MeshBasicMaterial({ color: g.color, transparent: true, opacity: g.opacity })
+        );
+        gMesh.position.z = -0.5 - i * 0.5;
+        sun.add(gMesh);
+    });
+    scene.add(sun);
+}
+
+function createPlanets() {
+    const planetCount = THREE.MathUtils.randInt(3, 8);
+    let lastOrbitRadius = 70;
+
+    for (let i = 0; i < planetCount; i++) {
+        const semiMajorAxis = lastOrbitRadius + THREE.MathUtils.randFloat(50, 100);
+        const semiMinorAxis = semiMajorAxis - THREE.MathUtils.randFloat(10, semiMajorAxis / 3);
+        const orbitSpeed = THREE.MathUtils.randFloat(0.02, 0.1);
+        const planetSize = THREE.MathUtils.randFloat(5, 15);
+        const planetColor = new THREE.Color().setHSL(Math.random(), 0.8, 0.6);
+
+        const planetGeometry = new THREE.CircleGeometry(planetSize, 32);
+        const planetMaterial = new THREE.MeshBasicMaterial({ color: planetColor });
+        const planet = new THREE.Mesh(planetGeometry, planetMaterial);
+
+        planet.userData = {
+            mass: planetSize * planetSize * 15,
+            name: generatePlanetName(),
+            resources: {
+                fuel: THREE.MathUtils.randInt(100, 5000),
+                warpCrystals: THREE.MathUtils.randInt(0, 20)
+            },
+            isScanned: false,
+            labelElement: null
+        };
+
+        // Atmosphere glow layers
+        [{ r: planetSize * 1.7, o: 0.18 }, { r: planetSize * 2.5, o: 0.07 }].forEach((g, i) => {
+            const atmo = new THREE.Mesh(
+                new THREE.CircleGeometry(g.r, 32),
+                new THREE.MeshBasicMaterial({ color: planetColor, transparent: true, opacity: g.o })
+            );
+            atmo.position.z = -0.1 - i * 0.1;
+            planet.add(atmo);
+        });
+
+        const curve = new THREE.EllipseCurve(0, 0, semiMajorAxis, semiMinorAxis, 0, 2 * Math.PI, false, 0);
+        const points = curve.getPoints(128);
+        const orbitGeometry = new THREE.BufferGeometry().setFromPoints(points);
+        const orbitMaterial = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3 });
+        const orbitLine = new THREE.Line(orbitGeometry, orbitMaterial);
+
+        scene.add(orbitLine);
+        orbitLines.push(orbitLine);
+        scene.add(planet);
+
+        const label = document.createElement('div');
+        label.className = 'planet-label';
+        uiOverlayElement.appendChild(label);
+        planet.userData.labelElement = label;
+
+        const planetData = {
+            mesh: planet,
+            mass: planet.userData.mass,
+            semiMajorAxis, semiMinorAxis, speed: orbitSpeed,
+            offset: THREE.MathUtils.randFloat(0, 2 * Math.PI),
+            moons: []
+        };
+        createMoons(planetData);
+        celestialBodies.push(planetData);
+        lastOrbitRadius = semiMajorAxis;
+    }
+}
+
+function createMoons(planetData) {
+    const moonCount = Math.floor(Math.random() * 3);
+    for (let i = 0; i < moonCount; i++) {
+        const moonSize = THREE.MathUtils.randFloat(2, 5);
+        const moonOrbitRadius = THREE.MathUtils.randFloat(25, 60);
+        const moon = new THREE.Mesh(
+            new THREE.CircleGeometry(moonSize, 16),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(Math.random(), 0.3, 0.7) })
+        );
+        moon.userData = {
+            mass: moonSize * moonSize * 5,
+            name: planetData.mesh.userData.name + '-' + String.fromCharCode(65 + i),
+            resources: {
+                fuel: THREE.MathUtils.randInt(20, 300),
+                warpCrystals: THREE.MathUtils.randInt(1, 8)
+            },
+            isScanned: false,
+            labelElement: null,
+            isMoon: true
+        };
+        const label = document.createElement('div');
+        label.className = 'planet-label';
+        uiOverlayElement.appendChild(label);
+        moon.userData.labelElement = label;
+        scene.add(moon);
+        celestialBodies.push({
+            mesh: moon,
+            mass: moon.userData.mass,
+            semiMajorAxis: moonOrbitRadius,
+            semiMinorAxis: moonOrbitRadius * THREE.MathUtils.randFloat(0.8, 1.0),
+            speed: THREE.MathUtils.randFloat(0.3, 0.9),
+            offset: Math.random() * Math.PI * 2,
+            moons: [],
+            parent: planetData
+        });
+    }
+}
+
+function createSpacecraft() {
+    const shape = new THREE.Shape();
+    shape.moveTo(6, 0); shape.lineTo(-3, -4); shape.lineTo(-3, 4); shape.closePath();
+    const geometry = new THREE.ShapeGeometry(shape);
+    const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    spacecraft = new THREE.Mesh(geometry, material);
+    spacecraft.position.set(150, 0, 0);
+
+    spacecraft.userData = {
+        velocity: new THREE.Vector2(0, 25),
+        angle: Math.PI / 2,
+        inventory: { fuel: 500, warpCrystals: 0 },
+        crystalSnake: []
+    };
+    spacecraft.rotation.z = spacecraft.userData.angle;
+
+    const thrusterGeo = new THREE.ShapeGeometry(shape);
+    const thrusterMat = new THREE.MeshBasicMaterial({ color: 0xffa500, transparent: true, opacity: 0.8 });
+    thruster = new THREE.Mesh(thrusterGeo, thrusterMat);
+    thruster.position.set(-0.5, 0, -1);
+    thruster.rotation.z = Math.PI;
+    thruster.scale.set(0.8, 0.6, 1);
+    thruster.visible = false;
+    spacecraft.add(thruster);
+
+    scene.add(spacecraft);
+
+    const lineMaterial = new THREE.LineBasicMaterial({ color: 0xff0000 });
+    const points = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0)];
+    const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+    velocityVectorLine = new THREE.Line(lineGeometry, lineMaterial);
+    scene.add(velocityVectorLine);
+}
+
+function createHUD() {
+    hudGroup = new THREE.Group();
+
+    const hudRingPoints = new THREE.Path().absarc(0, 0, HUD_RADIUS, 0, Math.PI * 2, false).getPoints(64);
+    const hudRingGeo = new THREE.BufferGeometry().setFromPoints(hudRingPoints);
+    const hudRingMat = new THREE.LineBasicMaterial({ color: 0x00ff00, transparent: true, opacity: 0.5 });
+    hudGroup.add(new THREE.Line(hudRingGeo, hudRingMat));
+
+    celestialBodies.forEach(() => {
+        const indicatorGeo = new THREE.CircleGeometry(2.5, 16);
+        const indicatorMat = new THREE.MeshBasicMaterial();
+        const indicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+        hudIndicators.push(indicator);
+        hudGroup.add(indicator);
+    });
+
+    const scanRingGeo = new THREE.RingGeometry(HUD_RADIUS + 2, HUD_RADIUS + 4, 32);
+    const scanRingMat = new THREE.MeshBasicMaterial({ color: 0x00ffff, transparent: true, opacity: 0 });
+    scanningRing = new THREE.Mesh(scanRingGeo, scanRingMat);
+    hudGroup.add(scanningRing);
+
+    scene.add(hudGroup);
+}
+
+function createTrajectory() {
+    trajectoryGroup = new THREE.Group();
+    const opacities = [0.7, 0.3, 0.1];
+    const widths = [1, 3, 6];
+    for (let i = 0; i < 3; i++) {
+        const material = new THREE.LineBasicMaterial({
+            color: 0x00ffff,
+            transparent: true,
+            opacity: opacities[i],
+            linewidth: widths[i]
+        });
+        const geometry = new THREE.BufferGeometry();
+        const line = new THREE.Line(geometry, material);
+        trajectoryGroup.add(line);
+    }
+    scene.add(trajectoryGroup);
+    const trajectoryMaterial = new THREE.LineBasicMaterial({
+        color: 0x00ffff,
+        vertexColors: true,
+        transparent: true
+    });
+    const trajectoryGeometry = new THREE.BufferGeometry();
+    trajectoryLine = new THREE.Line(trajectoryGeometry, trajectoryMaterial);
+    scene.add(trajectoryLine);
+}
+
+function createWormhole() {
+    const wormholeGroup = new THREE.Group();
+
+    // Outer soft glow disk
+    wormholeGlow = new THREE.Mesh(
+        new THREE.CircleGeometry(38, 64),
+        new THREE.MeshBasicMaterial({ color: 0x6600bb, transparent: true, opacity: 0.1 })
+    );
+    wormholeGlow.position.z = -0.3;
+    wormholeGroup.add(wormholeGlow);
+
+    // Dark void center
+    wormholeGroup.add(new THREE.Mesh(
+        new THREE.CircleGeometry(14, 32),
+        new THREE.MeshBasicMaterial({ color: 0x03000a })
+    ));
+
+    // Outer ring (rotates CW)
+    wormholeOuterRing = new THREE.Mesh(
+        new THREE.RingGeometry(15, 21, 48),
+        new THREE.MeshBasicMaterial({ color: 0xaa00ff, side: THREE.DoubleSide })
+    );
+    wormholeGroup.add(wormholeOuterRing);
+
+    // Inner ring (rotates CCW)
+    wormholeInnerRing = new THREE.Mesh(
+        new THREE.RingGeometry(9, 14, 48),
+        new THREE.MeshBasicMaterial({ color: 0xff55ff, transparent: true, opacity: 0.75, side: THREE.DoubleSide })
+    );
+    wormholeGroup.add(wormholeInnerRing);
+
+    // Mid accent ring
+    wormholeGroup.add(new THREE.Mesh(
+        new THREE.RingGeometry(22, 26, 48),
+        new THREE.MeshBasicMaterial({ color: 0x7700cc, transparent: true, opacity: 0.5, side: THREE.DoubleSide })
+    ));
+
+    const planets = celestialBodies.filter(b => !b.parent);
+    const farthestPlanet = planets.reduce((a, b) => a.semiMajorAxis > b.semiMajorAxis ? a : b);
+    const angle = Math.random() * Math.PI * 2;
+    const distance = farthestPlanet.semiMajorAxis + 150;
+    wormholeGroup.position.set(Math.cos(angle) * distance, Math.sin(angle) * distance, 0);
+
+    wormhole = wormholeGroup;
+    scene.add(wormholeGroup);
+}
+
+function startLanderGame(planet) {
+    gameMode = 'lander';
+    landerState.planet = planet;
+    landerState.overlayElement.style.display = 'block';
+    landerState.surfaceElement.style.backgroundColor = planet.material.color.getStyle();
+
+    landerState.pos = new THREE.Vector2(window.innerWidth / 2, 50);
+    landerState.vel = new THREE.Vector2(THREE.MathUtils.randFloat(-5, 5), 20);
+    landerState.fuel = 100;
+    landerState.landed = false;
+    landerState.crashed = false;
+    landerState.liftoff = false;
+    landerState.element.style.backgroundColor = '';
+    landerState.legLeft.classList.remove('extended');
+    landerState.legRight.classList.remove('extended');
+    generateTerrain();
+}
+
+function endLanderGame() {
+    gameMode = 'solarSystem';
+    landerState.overlayElement.style.display = 'none';
+    landerState.messageElement.style.display = 'none';
+}
+
+function generateTerrain() {
+    const surface = landerState.surfaceElement;
+    surface.innerHTML = '';
+    landerState.terrainSegments = [];
+    const segCount = 20;
+    landerState.padIndex = Math.floor(Math.random() * (segCount - 4)) + 2;
+    for (let i = 0; i < segCount; i++) {
+        const seg = document.createElement('div');
+        seg.className = 'terrain-segment';
+        if (i === landerState.padIndex) {
+            seg.classList.add('landing-pad');
+        } else {
+            seg.style.height = `${Math.random() * 100 + 20}px`;
+        }
+        surface.appendChild(seg);
+        landerState.terrainSegments.push(seg);
+    }
+}
+
+function getTerrainHeightAt(x) {
+    if (!landerState.terrainSegments.length) return landerState.surfaceElement.offsetHeight;
+    const segWidth = window.innerWidth / landerState.terrainSegments.length;
+    const idx = Math.max(0, Math.min(Math.floor(x / segWidth), landerState.terrainSegments.length - 1));
+    return landerState.terrainSegments[idx].offsetHeight;
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    const rawDelta = clock.getDelta();
+
+    if (gameMode === 'solarSystem') {
+        const scaledDelta = rawDelta * simulationSpeed;
+        totalTime += scaledDelta;
+        updatePlanets(totalTime);
+        updateSpacecraft(rawDelta, scaledDelta);
+        updateParticles(rawDelta);
+        updateHUD(rawDelta);
+        updateCamera();
+        updatePlanetLabels();
+        if (sun) sun.scale.setScalar(1 + Math.sin(totalTime * 2.2) * 0.015);
+        if (wormhole) {
+            wormholeOuterRing.rotation.z += rawDelta * 0.8;
+            wormholeInnerRing.rotation.z -= rawDelta * 1.5;
+            wormholeGlow.material.opacity = 0.08 + Math.abs(Math.sin(totalTime * 1.8)) * 0.09;
+        }
+    } else if (gameMode === 'lander') {
+        updateLanderGame(rawDelta);
+    } else if (gameMode === 'wormhole') {
+        updateWormholeGame(rawDelta);
+    } else if (gameMode === 'scanner') {
+        updateScannerGame(rawDelta);
+    }
+
+    renderer.render(scene, camera);
+}
+
+function updatePlanets(time) {
+    celestialBodies.forEach(data => {
+        if (data.parent) return;
+        const angle = time * data.speed + data.offset;
+        data.mesh.position.set(data.semiMajorAxis * Math.cos(angle), data.semiMinorAxis * Math.sin(angle), 0);
+    });
+    celestialBodies.forEach(data => {
+        if (!data.parent) return;
+        const angle = time * data.speed + data.offset;
+        data.mesh.position.set(
+            data.parent.mesh.position.x + data.semiMajorAxis * Math.cos(angle),
+            data.parent.mesh.position.y + data.semiMinorAxis * Math.sin(angle),
+            0
+        );
+    });
+}
+
+function updateSpacecraft(rawDelta, physicsDelta) {
+    if (!spacecraft || rawDelta > 0.1) return;
+
+    if (isOrbiting) {
+        orbitAngle += angularVelocity * physicsDelta;
+        const newX = orbitTarget.position.x + orbitRadius * Math.cos(orbitAngle);
+        const newY = orbitTarget.position.y + orbitRadius * Math.sin(orbitAngle);
+
+        const lastX = spacecraft.position.x;
+        const lastY = spacecraft.position.y;
+        if (physicsDelta > 0) {
+            spacecraft.userData.velocity.set((newX - lastX) / physicsDelta, (newY - lastY) / physicsDelta);
+        }
+
+        spacecraft.position.set(newX, newY, 0);
+
+        const velocityAngle = Math.atan2(spacecraft.userData.velocity.y, spacecraft.userData.velocity.x);
+        spacecraft.userData.angle = velocityAngle;
+        spacecraft.rotation.z = velocityAngle;
+
+        if (keys.ArrowUp) {
+            isOrbiting = false;
+            isScanning = false;
+            orbitTarget = null;
+        }
+
+        if (keys.Enter && orbitTarget && orbitTarget.userData.isScanned) {
+            startLanderGame(orbitTarget);
+            keys.Enter = false;
+        }
+
+        updateTrajectory();
+        return;
+    }
+
+    if (keys.ArrowLeft) spacecraft.userData.angle += ROTATION_SPEED * rawDelta;
+    if (keys.ArrowRight) spacecraft.userData.angle -= ROTATION_SPEED * rawDelta;
+    spacecraft.rotation.z = spacecraft.userData.angle;
+
+    checkForOrbitableBody();
+
+    if (wormhole && !closestOrbitableBody) {
+        const wormholeDist = spacecraft.position.distanceTo(wormhole.position);
+        if (wormholeDist < 80) {
+            const needed = CRYSTAL_GOAL - spacecraft.userData.inventory.warpCrystals;
+            orbitPromptElement.style.display = 'block';
+            if (needed > 0) {
+                orbitPromptElement.textContent = `Need ${needed} more Warp Crystal${needed !== 1 ? 's' : ''}`;
+            } else {
+                orbitPromptElement.textContent = "Press ENTER to enter wormhole";
+                if (keys.Enter) {
+                    startWormholeGame();
+                    keys.Enter = false;
+                    return;
+                }
+            }
+        } else {
+            orbitPromptElement.style.display = 'none';
+        }
+    }
+
+    if (keys.Enter && closestOrbitableBody) {
+        enterStableOrbit(closestOrbitableBody);
+        keys.Enter = false;
+        return;
+    }
+
+    const netForce = new THREE.Vector2(0, 0);
+    const allGravitationalBodies = [sun, ...celestialBodies.map(p => p.mesh)];
+    allGravitationalBodies.forEach(body => {
+        if (body.userData.mass === undefined) return;
+        const vecToBody = new THREE.Vector2(body.position.x - spacecraft.position.x, body.position.y - spacecraft.position.y);
+        const distanceSq = vecToBody.lengthSq();
+        if (distanceSq > 100) {
+            const forceMag = (G * body.userData.mass * SPACECRAFT_MASS) / distanceSq;
+            vecToBody.normalize().multiplyScalar(forceMag);
+            netForce.add(vecToBody);
+        }
+    });
+
+    thruster.visible = false;
+    if (keys.ArrowUp && spacecraft.userData.inventory.fuel > 0) {
+        const thrustVector = new THREE.Vector2(Math.cos(spacecraft.userData.angle), Math.sin(spacecraft.userData.angle));
+        thrustVector.multiplyScalar(THRUST_FORCE * thrustMultiplier);
+        netForce.add(thrustVector);
+        thruster.visible = true;
+        spacecraft.userData.inventory.fuel = Math.max(0, spacecraft.userData.inventory.fuel - FUEL_BURN_RATE * physicsDelta);
+        spawnThrusterParticles();
+    }
+
+    const accelerationX = netForce.x / SPACECRAFT_MASS;
+    const accelerationY = netForce.y / SPACECRAFT_MASS;
+
+    spacecraft.userData.velocity.x += accelerationX * physicsDelta;
+    spacecraft.userData.velocity.y += accelerationY * physicsDelta;
+
+    if (isNaN(spacecraft.userData.velocity.x) || isNaN(spacecraft.userData.velocity.y)) {
+        spacecraft.userData.velocity.set(0, 0);
+    }
+
+    spacecraft.position.x += spacecraft.userData.velocity.x * physicsDelta;
+    spacecraft.position.y += spacecraft.userData.velocity.y * physicsDelta;
+
+    updateTrajectory();
+}
+
+function updateLanderGame(delta) {
+    if (landerState.crashed) return;
+
+    const terrainHeight = getTerrainHeightAt(landerState.pos.x);
+    const surfaceTop = window.innerHeight - terrainHeight;
+    const altitude = Math.max(0, Math.round(surfaceTop - landerState.pos.y - landerState.element.offsetHeight));
+
+    if (landerState.liftoff) {
+        landerState.vel.y -= LANDER_THRUST * 2 * delta;
+        landerState.pos.y += landerState.vel.y * delta * LANDER_PHYSICS_SCALE;
+        landerState.thrusterElement.style.display = 'block';
+
+        if (landerState.pos.y < -landerState.element.offsetHeight) {
+            endLanderGame();
+        }
+
+    } else if (landerState.landed) {
+        // Do nothing while landed and waiting for countdown
+    } else {
+        landerState.vel.y += LANDER_GRAVITY * delta;
+
+        landerState.thrusterElement.style.display = 'none';
+        if (keys.ArrowUp && landerState.fuel > 0) {
+            landerState.vel.y -= LANDER_THRUST * delta;
+            landerState.fuel -= 15 * delta;
+            landerState.thrusterElement.style.display = 'block';
+        }
+        if (keys.ArrowLeft && landerState.fuel > 0) {
+            landerState.vel.x -= LANDER_THRUST * 0.5 * delta;
+            landerState.fuel -= 5 * delta;
+        }
+        if (keys.ArrowRight && landerState.fuel > 0) {
+            landerState.vel.x += LANDER_THRUST * 0.5 * delta;
+            landerState.fuel -= 5 * delta;
+        }
+
+        landerState.pos.addScaledVector(landerState.vel, delta * LANDER_PHYSICS_SCALE);
+        landerState.pos.x = Math.max(0, Math.min(window.innerWidth, landerState.pos.x));
+
+        if (altitude < 200) {
+            landerState.legLeft.classList.add('extended');
+            landerState.legRight.classList.add('extended');
+        } else {
+            landerState.legLeft.classList.remove('extended');
+            landerState.legRight.classList.remove('extended');
+        }
+
+        if (landerState.pos.y >= surfaceTop - landerState.element.offsetHeight) {
+            landerState.pos.y = surfaceTop - landerState.element.offsetHeight;
+            const segWidth = window.innerWidth / landerState.terrainSegments.length;
+            const segIdx = Math.max(0, Math.min(Math.floor(landerState.pos.x / segWidth), landerState.terrainSegments.length - 1));
+            const onPad = segIdx === landerState.padIndex;
+            if (onPad && landerState.vel.y < LANDER_MAX_SAFE_SPEED && Math.abs(landerState.vel.x) < LANDER_MAX_SAFE_SPEED / 2) {
+                handleSuccessfulLanding();
+            } else {
+                handleCrash();
+            }
+        }
+    }
+
+    landerState.element.style.left = `${landerState.pos.x}px`;
+    landerState.element.style.top = `${landerState.pos.y}px`;
+    landerState.ui.altitude.textContent = altitude;
+    landerState.ui.velocity.textContent = landerState.vel.y.toFixed(1);
+    landerState.ui.fuel.textContent = Math.max(0, Math.round(landerState.fuel));
+}
+
+function handleSuccessfulLanding() {
+    landerState.landed = true;
+    landerState.vel.set(0, 0);
+    landerState.messageElement.textContent = "Landing Successful!";
+    landerState.messageElement.style.display = 'block';
+
+    setTimeout(() => {
+        landerState.astronautElement.style.display = 'block';
+        landerState.astronautElement.style.left = landerState.element.style.left;
+        landerState.astronautElement.style.top = (landerState.element.offsetTop + 20) + 'px';
+
+        setTimeout(() => {
+            landerState.astronautElement.style.left = (landerState.element.offsetLeft - 50) + 'px';
+        }, 100);
+
+        setTimeout(() => {
+            landerState.messageElement.textContent = "Collecting Resources...";
+            const planetData = landerState.planet.userData;
+            spacecraft.userData.inventory.fuel += planetData.resources.fuel;
+            spacecraft.userData.inventory.warpCrystals += planetData.resources.warpCrystals;
+            planetData.resources.fuel = 0;
+            planetData.resources.warpCrystals = 0;
+            planetData.isScanned = true;
+            inventoryFuelElement.textContent = spacecraft.userData.inventory.fuel;
+            inventoryCrystalsElement.textContent = spacecraft.userData.inventory.warpCrystals;
+        }, 1500);
+
+        setTimeout(() => {
+            landerState.astronautElement.style.left = landerState.element.style.left;
+        }, 3000);
+
+        setTimeout(() => {
+            landerState.astronautElement.style.display = 'none';
+            let countdown = 3;
+            landerState.messageElement.textContent = `Launch in ${countdown}...`;
+            const countdownInterval = setInterval(() => {
+                countdown--;
+                if (countdown > 0) {
+                    landerState.messageElement.textContent = `Launch in ${countdown}...`;
+                } else {
+                    clearInterval(countdownInterval);
+                    landerState.messageElement.textContent = "Liftoff!";
+                    landerState.liftoff = true;
+                }
+            }, 1000);
+        }, 4500);
+
+    }, 1000);
+}
+
+function handleCrash() {
+    landerState.crashed = true;
+    landerState.vel.set(0, 0);
+    landerState.messageElement.textContent = "CRASHED!";
+    landerState.messageElement.style.display = 'block';
+    landerState.element.style.backgroundColor = 'red';
+    for (let i = 0; i < 10; i++) {
+        const debris = document.createElement('div');
+        const angle = (i / 10) * Math.PI * 2 + Math.random() * 0.5;
+        const dist = 30 + Math.random() * 80;
+        Object.assign(debris.style, {
+            position: 'absolute',
+            width: `${3 + Math.random() * 8}px`,
+            height: `${3 + Math.random() * 8}px`,
+            background: Math.random() > 0.5 ? 'orange' : '#bbb',
+            left: `${landerState.pos.x}px`,
+            top: `${landerState.pos.y}px`,
+            borderRadius: '50%',
+            pointerEvents: 'none',
+            transition: 'all 0.9s ease-out',
+            opacity: '1'
+        });
+        landerState.overlayElement.appendChild(debris);
+        requestAnimationFrame(() => {
+            debris.style.left = `${landerState.pos.x + Math.cos(angle) * dist}px`;
+            debris.style.top = `${landerState.pos.y + Math.sin(angle) * dist}px`;
+            debris.style.opacity = '0';
+        });
+        setTimeout(() => debris.remove(), 1000);
+    }
+    setTimeout(endLanderGame, 3000);
+}
+
+function updateTrajectory() {
+    trajectoryUpdateCounter++;
+    if (trajectoryUpdateCounter > 2) {
+        trajectoryUpdateCounter = 0;
+        trajectoryPoints.push(new THREE.Vector3(spacecraft.position.x, spacecraft.position.y, -1));
+
+        while (trajectoryPoints.length > trajectoryLength) {
+            trajectoryPoints.shift();
+        }
+
+        const colors = [];
+        const color = new THREE.Color();
+        for (let i = 0; i < trajectoryPoints.length; i++) {
+            const alpha = i / trajectoryPoints.length;
+            color.setRGB(alpha, alpha, alpha);
+            colors.push(color.r, color.g, color.b);
+        }
+
+        trajectoryLine.geometry.setFromPoints(trajectoryPoints);
+        trajectoryLine.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        trajectoryLine.geometry.attributes.color.needsUpdate = true;
+    }
+}
+
+function checkForOrbitableBody() {
+    let minDistance = Infinity;
+    let potentialTarget = null;
+    const allGravitationalBodies = [sun, ...celestialBodies.map(p => p.mesh)];
+
+    allGravitationalBodies.forEach(body => {
+        const distance = spacecraft.position.distanceTo(body.position);
+        if (distance < minDistance) {
+            minDistance = distance;
+            potentialTarget = body;
+        }
+    });
+
+    if (isOrbiting) {
+        closestOrbitableBody = orbitTarget;
+        if (!orbitTarget.userData.isScanned || orbitTarget === sun) {
+            orbitPromptElement.style.display = 'none';
+        } else {
+            orbitPromptElement.style.display = 'block';
+            orbitPromptElement.textContent = "Press ENTER to launch landing shuttle";
+        }
+        return;
+    }
+
+    if (potentialTarget && minDistance < ORBIT_CAPTURE_DISTANCE) {
+        closestOrbitableBody = potentialTarget;
+        orbitPromptElement.style.display = 'block';
+        if (potentialTarget.userData.isScanned) {
+            orbitPromptElement.textContent = "Press ENTER to enter stable orbit";
+        } else {
+            orbitPromptElement.textContent = "Press ENTER to enter orbit and scan";
+        }
+    } else {
+        closestOrbitableBody = null;
+        orbitPromptElement.style.display = 'none';
+    }
+}
+
+function enterStableOrbit(body) {
+    isOrbiting = true;
+    orbitTarget = body;
+
+    const vecToBody = new THREE.Vector2(spacecraft.position.x - body.position.x, spacecraft.position.y - body.position.y);
+    orbitRadius = vecToBody.length();
+    orbitAngle = Math.atan2(vecToBody.y, vecToBody.x);
+
+    const M = body.userData.mass;
+    const orbitalSpeed = Math.sqrt((G * M) / orbitRadius);
+    angularVelocity = orbitalSpeed / orbitRadius;
+
+    trajectoryPoints.length = 0;
+
+    if (!body.userData.isScanned) {
+        startScannerGame(body);
+    }
+}
+
+function updateHUD(delta) {
+    if (!hudGroup || !spacecraft) return;
+
+    if (isOrbiting) {
+        orbitModeIndicatorElement.style.display = 'block';
+        orbitModeIndicatorElement.textContent = "Orbit Mode Engaged";
+    } else {
+        orbitModeIndicatorElement.style.display = 'none';
+    }
+
+    hudGroup.position.copy(spacecraft.position);
+    hudIndicators.forEach((indicator, i) => {
+        const planet = celestialBodies[i].mesh;
+        indicator.material.color.copy(planet.material.color);
+        const direction = new THREE.Vector2(planet.position.x - spacecraft.position.x, planet.position.y - spacecraft.position.y).normalize();
+        indicator.position.set(direction.x * HUD_RADIUS, direction.y * HUD_RADIUS, 0);
+    });
+
+    scanningRing.material.opacity = 0;
+
+    if (velocityVectorLine) {
+        const velocity = spacecraft.userData.velocity;
+        const positions = velocityVectorLine.geometry.attributes.position.array;
+        const speed = velocity.length();
+        const vectorLength = Math.min(speed * 0.5, 100);
+        const direction = velocity.clone().normalize();
+
+        positions[0] = spacecraft.position.x;
+        positions[1] = spacecraft.position.y;
+        positions[3] = spacecraft.position.x + direction.x * vectorLength;
+        positions[4] = spacecraft.position.y + direction.y * vectorLength;
+
+        velocityVectorLine.geometry.attributes.position.needsUpdate = true;
+    }
+
+    if (shipSpeedElement) {
+        const speed = spacecraft.userData.velocity.length();
+        shipSpeedElement.textContent = speed.toFixed(2);
+    }
+    if (inventoryFuelElement) {
+        inventoryFuelElement.textContent = Math.ceil(spacecraft.userData.inventory.fuel);
+    }
+    if (wormholeProgressElement) {
+        wormholeProgressElement.textContent = Math.min(spacecraft.userData.inventory.warpCrystals, CRYSTAL_GOAL);
+    }
+}
+
+function updateCamera() {
+    if (!spacecraft) return;
+    camera.position.x = spacecraft.position.x;
+    camera.position.y = spacecraft.position.y;
+}
+
+function updatePlanetLabels() {
+    celestialBodies.forEach(pData => {
+        const planet = pData.mesh;
+        const label = planet.userData.labelElement;
+        if (planet.userData.isScanned) {
+            const screenPos = toScreenPosition(planet, camera);
+            if (screenPos.z > 1) {
+                label.style.display = 'none';
+            } else {
+                label.style.display = 'block';
+                label.style.left = `${screenPos.x}px`;
+                label.style.top = `${screenPos.y}px`;
+                label.innerHTML = `<b>${planet.userData.name}</b><br>Fuel: ${planet.userData.resources.fuel}<br>Warp Crystals: ${planet.userData.resources.warpCrystals}`;
+            }
+        } else {
+            label.style.display = 'none';
+        }
+    });
+}
+
+function toScreenPosition(obj, camera) {
+    const vector = new THREE.Vector3();
+    obj.getWorldPosition(vector);
+    vector.project(camera);
+    vector.x = (vector.x + 1) * window.innerWidth / 2;
+    vector.y = -(vector.y - 1) * window.innerHeight / 2;
+    return vector;
+}
+
+function addShipControls() {
+    window.addEventListener('keydown', (e) => { if (e.key in keys) keys[e.key] = true; });
+    window.addEventListener('keyup', (e) => { if (e.key in keys) keys[e.key] = false; });
+}
+
+function onWindowResize() {
+    const aspect = window.innerWidth / window.innerHeight;
+    camera.left = -frustumSize * aspect / 2;
+    camera.right = frustumSize * aspect / 2;
+    camera.top = frustumSize / 2;
+    camera.bottom = -frustumSize / 2;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+
+function addSimRateControl() {
+    const simRateSlider = document.getElementById('sim-rate-slider');
+    simRateSlider.addEventListener('input', (e) => {
+        simulationSpeed = parseFloat(e.target.value);
+        simRateValueElement.textContent = simulationSpeed.toFixed(2);
+    });
+}
+
+function addThrustControl() {
+    const thrustSlider = document.getElementById('thrust-slider');
+    thrustSlider.addEventListener('input', (e) => {
+        thrustMultiplier = parseFloat(e.target.value);
+        thrustValueElement.textContent = thrustMultiplier.toFixed(1);
+    });
+}
+
+function addTrajectoryControl() {
+    const trajectorySlider = document.getElementById('trajectory-slider');
+    trajectorySlider.addEventListener('input', (e) => {
+        trajectoryLength = parseInt(e.target.value);
+        trajectoryValueElement.textContent = trajectoryLength;
+    });
+}
+
+function addCameraControls() {
+    const canvas = renderer.domElement;
+    canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        const zoomFactor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+        camera.zoom *= zoomFactor;
+        camera.zoom = Math.max(0.1, Math.min(camera.zoom, 5));
+        camera.updateProjectionMatrix();
+    });
+}
+
+// --- Wormhole Game ---
+
+function startWormholeGame() {
+    gameMode = 'wormhole';
+    const canvas = wormholeState.canvas;
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    wormholeState.overlayElement.style.display = 'block';
+    wormholeState.messageElement.style.display = 'none';
+    wormholeState.playerX = canvas.width / 2;
+    wormholeState.playerY = canvas.height * 0.7;
+    wormholeState.survived = 0;
+    wormholeState.goalTime = 12;
+    wormholeState.alive = true;
+    wormholeState.tunnelOffset = 0;
+    wormholeState.segments = [];
+    let centerX = 0;
+    for (let i = 0; i < 60; i++) {
+        centerX += (Math.random() - 0.5) * 50;
+        centerX = Math.max(-180, Math.min(180, centerX));
+        wormholeState.segments.push({ centerX, width: Math.max(120, 420 - i * 3) });
+    }
+}
+
+function updateWormholeGame(delta) {
+    if (!wormholeState.alive) return;
+
+    const canvas = wormholeState.canvas;
+    const ctx = wormholeState.ctx;
+    const segHeight = 45;
+
+    wormholeState.survived += delta;
+    const speed = Math.min(700, 250 + wormholeState.survived * 25);
+    wormholeState.tunnelOffset += speed * delta;
+
+    const segsNeeded = Math.ceil(wormholeState.tunnelOffset / segHeight) + Math.ceil(canvas.height / segHeight) + 5;
+    while (wormholeState.segments.length < segsNeeded) {
+        const last = wormholeState.segments[wormholeState.segments.length - 1];
+        const newCenter = Math.max(-180, Math.min(180, last.centerX + (Math.random() - 0.5) * 60));
+        const minWidth = Math.max(120, 420 - wormholeState.survived * 8);
+        wormholeState.segments.push({ centerX: newCenter, width: minWidth });
+    }
+
+    if (keys.ArrowLeft) wormholeState.playerX -= 320 * delta;
+    if (keys.ArrowRight) wormholeState.playerX += 320 * delta;
+    wormholeState.playerX = Math.max(10, Math.min(canvas.width - 10, wormholeState.playerX));
+
+    ctx.fillStyle = '#06000f';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const startSegIndex = Math.floor(wormholeState.tunnelOffset / segHeight);
+    const offsetY = wormholeState.tunnelOffset % segHeight;
+    const hue = (wormholeState.survived * 50) % 360;
+
+    for (let i = -1; i < Math.ceil(canvas.height / segHeight) + 2; i++) {
+        const segIdx = startSegIndex + i;
+        if (segIdx < 0 || segIdx >= wormholeState.segments.length) continue;
+        const seg = wormholeState.segments[segIdx];
+        const y = i * segHeight - offsetY;
+        const centerX = canvas.width / 2 + seg.centerX;
+        const grad = ctx.createLinearGradient(0, y, 0, y + segHeight);
+        grad.addColorStop(0, `hsla(${hue}, 100%, 55%, 0.9)`);
+        grad.addColorStop(1, `hsla(${(hue + 40) % 360}, 100%, 55%, 0.9)`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, y, centerX - seg.width / 2, segHeight + 1);
+        ctx.fillRect(centerX + seg.width / 2, y, canvas.width, segHeight + 1);
+    }
+
+    const playerSegIdx = startSegIndex + Math.floor((wormholeState.playerY + offsetY) / segHeight);
+    if (playerSegIdx >= 0 && playerSegIdx < wormholeState.segments.length) {
+        const seg = wormholeState.segments[playerSegIdx];
+        const centerX = canvas.width / 2 + seg.centerX;
+        if (wormholeState.playerX - 8 < centerX - seg.width / 2 || wormholeState.playerX + 8 > centerX + seg.width / 2) {
+            wormholeState.alive = false;
+            endWormholeGame(false);
+            return;
+        }
+    }
+
+    if (wormholeState.survived >= wormholeState.goalTime) {
+        wormholeState.alive = false;
+        endWormholeGame(true);
+        return;
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(wormholeState.playerX, wormholeState.playerY - 10);
+    ctx.lineTo(wormholeState.playerX - 7, wormholeState.playerY + 8);
+    ctx.lineTo(wormholeState.playerX + 7, wormholeState.playerY + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    const progress = wormholeState.survived / wormholeState.goalTime;
+    ctx.fillStyle = 'rgba(0,255,255,0.25)';
+    ctx.fillRect(20, 20, (canvas.width - 40) * progress, 8);
+    ctx.strokeStyle = 'rgba(0,255,255,0.8)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(20, 20, canvas.width - 40, 8);
+    ctx.fillStyle = 'white';
+    ctx.font = '14px Inter, sans-serif';
+    ctx.fillText(`Transit: ${Math.ceil(wormholeState.goalTime - wormholeState.survived)}s remaining  |  \u2190 \u2192 to steer`, 20, 46);
+}
+
+function endWormholeGame(success) {
+    wormholeState.messageElement.style.display = 'block';
+    if (success) {
+        const crystals = 5 + Math.floor(spacecraft.userData.inventory.warpCrystals * 0.5);
+        spacecraft.userData.inventory.warpCrystals += crystals;
+        inventoryCrystalsElement.textContent = spacecraft.userData.inventory.warpCrystals;
+        wormholeState.messageElement.textContent = `Transit Complete! +${crystals} Warp Crystals`;
+    } else {
+        wormholeState.messageElement.textContent = 'Transit Failed!';
+    }
+    setTimeout(() => {
+        wormholeState.overlayElement.style.display = 'none';
+        wormholeState.messageElement.style.display = 'none';
+        if (success) {
+            loadNewSystem();
+        } else {
+            gameMode = 'solarSystem';
+        }
+    }, 2500);
+}
+
+function createNebula() {
+    [
+        { color: 0x1100cc, x: 900, y: 550, r: 550, o: 0.03 },
+        { color: 0x330055, x: -650, y: -420, r: 480, o: 0.035 },
+        { color: 0x003322, x: 350, y: -750, r: 420, o: 0.025 },
+        { color: 0x220044, x: -250, y: 700, r: 380, o: 0.03 },
+        { color: 0x110033, x: 1100, y: -200, r: 300, o: 0.04 },
+    ].forEach(n => {
+        const mesh = new THREE.Mesh(
+            new THREE.CircleGeometry(n.r, 32),
+            new THREE.MeshBasicMaterial({ color: n.color, transparent: true, opacity: n.o })
+        );
+        mesh.position.set(n.x, n.y, -300);
+        scene.add(mesh);
+    });
+}
+
+function createParticleSystem() {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute([], 3));
+    particleMesh = new THREE.Points(geo, new THREE.PointsMaterial({
+        vertexColors: true, size: 3, sizeAttenuation: false, transparent: true
+    }));
+    scene.add(particleMesh);
+}
+
+function spawnThrusterParticles() {
+    const angle = spacecraft.userData.angle + Math.PI;
+    for (let i = 0; i < 3; i++) {
+        const a = angle + (Math.random() - 0.5) * 0.6;
+        thrusterParticles.push({
+            x: spacecraft.position.x,
+            y: spacecraft.position.y,
+            vx: Math.cos(a) * THREE.MathUtils.randFloat(40, 100) + spacecraft.userData.velocity.x * 0.3,
+            vy: Math.sin(a) * THREE.MathUtils.randFloat(40, 100) + spacecraft.userData.velocity.y * 0.3,
+            life: 1.0
+        });
+    }
+}
+
+function updateParticles(delta) {
+    for (let i = thrusterParticles.length - 1; i >= 0; i--) {
+        const p = thrusterParticles[i];
+        p.x += p.vx * delta;
+        p.y += p.vy * delta;
+        p.life -= delta * 2.5;
+        if (p.life <= 0) thrusterParticles.splice(i, 1);
+    }
+    if (!particleMesh) return;
+    const positions = [], colors = [];
+    thrusterParticles.forEach(p => {
+        positions.push(p.x, p.y, 0);
+        colors.push(1, p.life * 0.6, 0);
+    });
+    particleMesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    particleMesh.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+}
+
+function rebuildHUDIndicators() {
+    hudIndicators.forEach(ind => hudGroup.remove(ind));
+    hudIndicators.length = 0;
+    celestialBodies.forEach(() => {
+        const ind = new THREE.Mesh(new THREE.CircleGeometry(2.5, 16), new THREE.MeshBasicMaterial());
+        hudIndicators.push(ind);
+        hudGroup.add(ind);
+    });
+}
+
+// --- Scanner Mini-Game ---
+
+function startScannerGame(body) {
+    gameMode = 'scanner';
+    const canvas = scannerState.canvas;
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    scannerState.messageElement.style.display = 'none';
+    scannerState.overlayElement.style.display = 'block';
+
+    const anomalyCount = 5;
+    scannerState.body = body;
+    scannerState.beamAngle = 0;
+    scannerState.sweepAngle = 0;
+    scannerState.sweepSpeed = 1.6;
+    scannerState.timeLeft = 20;
+    scannerState.needed = 4;
+    scannerState.done = false;
+    scannerState.revealed = new Set();
+    scannerState.anomalies = [];
+    for (let i = 0; i < anomalyCount; i++) {
+        scannerState.anomalies.push({
+            angle: Math.random() * Math.PI * 2,
+            locked: false,
+            lockProgress: 0,
+            color: `hsl(${Math.random() * 60 + 30}, 100%, 65%)`
+        });
+    }
+}
+
+function updateScannerGame(delta) {
+    if (scannerState.done) return;
+
+    const canvas = scannerState.canvas;
+    const ctx = scannerState.ctx;
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    const R = Math.min(cx, cy) * 0.68;
+
+    scannerState.timeLeft -= delta;
+
+    // Advance sweep and reveal anomalies it crosses
+    const prevSweep = scannerState.sweepAngle;
+    scannerState.sweepAngle = (scannerState.sweepAngle + scannerState.sweepSpeed * delta) % (Math.PI * 2);
+    const newSweep = scannerState.sweepAngle;
+    scannerState.anomalies.forEach((a, i) => {
+        if (scannerState.revealed.has(i)) return;
+        const wrapped = newSweep < prevSweep;
+        const passed = wrapped ? (a.angle >= prevSweep || a.angle <= newSweep) : (a.angle >= prevSweep && a.angle <= newSweep);
+        if (passed) scannerState.revealed.add(i);
+    });
+
+    // Rotate beam
+    if (keys.ArrowLeft) scannerState.beamAngle -= 2.8 * delta;
+    if (keys.ArrowRight) scannerState.beamAngle += 2.8 * delta;
+
+    // Lock anomalies while Enter held and beam aligned
+    scannerState.anomalies.forEach((a, i) => {
+        if (!scannerState.revealed.has(i) || a.locked) return;
+        let diff = Math.abs(((a.angle - scannerState.beamAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2));
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if (keys.Enter && diff < 0.18) {
+            a.lockProgress = Math.min(1, a.lockProgress + delta / 0.8);
+            if (a.lockProgress >= 1) a.locked = true;
+        } else {
+            a.lockProgress = Math.max(0, a.lockProgress - delta * 0.6);
+        }
+    });
+
+    const lockedCount = scannerState.anomalies.filter(a => a.locked).length;
+    if (lockedCount >= scannerState.needed || scannerState.timeLeft <= 0) {
+        endScannerGame(lockedCount);
+        return;
+    }
+
+    // --- Draw ---
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = 'rgba(0, 4, 12, 0.95)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Radar grid circles
+    ctx.strokeStyle = 'rgba(0, 255, 80, 0.18)';
+    ctx.lineWidth = 1;
+    for (let r = R / 4; r <= R; r += R / 4) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+    // Crosshairs
+    ctx.strokeStyle = 'rgba(0, 255, 80, 0.12)';
+    ctx.beginPath();
+    ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+    ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+    ctx.stroke();
+
+    // Sweep glow (trailing pie slice)
+    const sweepArcWidth = 0.45;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R, scannerState.sweepAngle - sweepArcWidth, scannerState.sweepAngle);
+    ctx.closePath();
+    const sweepGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    sweepGrad.addColorStop(0, 'rgba(0, 255, 80, 0.4)');
+    sweepGrad.addColorStop(1, 'rgba(0, 255, 80, 0.02)');
+    ctx.fillStyle = sweepGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // Sweep line
+    ctx.strokeStyle = 'rgba(0, 255, 80, 0.95)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(scannerState.sweepAngle) * R, cy + Math.sin(scannerState.sweepAngle) * R);
+    ctx.stroke();
+
+    // Player beam (dashed cyan)
+    ctx.strokeStyle = 'rgba(0, 200, 255, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 5]);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(scannerState.beamAngle) * R, cy + Math.sin(scannerState.beamAngle) * R);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // Beam tip
+    ctx.fillStyle = 'rgba(0, 200, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(scannerState.beamAngle) * R, cy + Math.sin(scannerState.beamAngle) * R, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Anomaly blips
+    const now = Date.now();
+    scannerState.anomalies.forEach((a, i) => {
+        if (!scannerState.revealed.has(i)) return;
+        const bx = cx + Math.cos(a.angle) * R * 0.82;
+        const by = cy + Math.sin(a.angle) * R * 0.82;
+        if (a.locked) {
+            ctx.fillStyle = '#00ff88';
+            ctx.beginPath();
+            ctx.arc(bx, by, 6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(0, 255, 136, 0.55)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(bx, by, 14, 0, Math.PI * 2);
+            ctx.stroke();
+        } else {
+            const pulse = 0.5 + Math.sin(now * 0.005 + i) * 0.5;
+            ctx.globalAlpha = 0.55 + pulse * 0.45;
+            ctx.fillStyle = a.color;
+            ctx.beginPath();
+            ctx.arc(bx, by, 5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            if (a.lockProgress > 0) {
+                ctx.strokeStyle = 'rgba(0, 200, 255, 0.95)';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(bx, by, 14, -Math.PI / 2, -Math.PI / 2 + a.lockProgress * Math.PI * 2);
+                ctx.stroke();
+            }
+        }
+    });
+
+    // Center dot + outer ring
+    ctx.fillStyle = 'rgba(0, 255, 80, 0.8)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 255, 80, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // HUD text
+    const timeColor = scannerState.timeLeft < 6 ? 'rgba(255, 80, 80, 0.95)' : 'rgba(0, 255, 80, 0.9)';
+    ctx.font = 'bold 15px "Courier New", monospace';
+    ctx.fillStyle = timeColor;
+    ctx.fillText(`TIME: ${Math.ceil(Math.max(0, scannerState.timeLeft))}s`, 20, 32);
+    ctx.fillStyle = 'rgba(0, 200, 255, 0.9)';
+    ctx.fillText(`LOCKED: ${lockedCount} / ${scannerState.needed}`, 20, 56);
+    ctx.fillStyle = 'rgba(160, 160, 160, 0.7)';
+    ctx.font = '13px Inter, sans-serif';
+    ctx.fillText('\u2190 \u2192 to aim beam   Hold ENTER to lock anomaly', 20, canvas.height - 20);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.font = '13px Inter, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`SCANNING: ${scannerState.body.userData.name}`, canvas.width - 20, 32);
+    ctx.textAlign = 'left';
+}
+
+function endScannerGame(lockedCount) {
+    scannerState.done = true;
+    scannerState.body.userData.isScanned = true;
+
+    // Scale resources by lock ratio (capped at 1× for full lock)
+    const ratio = Math.min(1, lockedCount / scannerState.anomalies.length * 1.25);
+    if (ratio < 1) {
+        const r = scannerState.body.userData.resources;
+        r.fuel = Math.floor(r.fuel * ratio);
+        r.warpCrystals = Math.floor(r.warpCrystals * ratio);
+    }
+
+    const msg = lockedCount >= scannerState.needed
+        ? `Scan Complete! ${lockedCount}/${scannerState.anomalies.length} locked`
+        : `Partial Scan: ${lockedCount}/${scannerState.anomalies.length} locked`;
+    scannerState.messageElement.textContent = msg;
+    scannerState.messageElement.style.display = 'block';
+
+    setTimeout(() => {
+        scannerState.overlayElement.style.display = 'none';
+        scannerState.messageElement.style.display = 'none';
+        gameMode = 'solarSystem';
+    }, 2200);
+}
+
+function loadNewSystem() {
+    celestialBodies.forEach(b => {
+        scene.remove(b.mesh);
+        if (b.mesh.userData.labelElement) b.mesh.userData.labelElement.remove();
+    });
+    celestialBodies.length = 0;
+    orbitLines.forEach(l => scene.remove(l));
+    orbitLines.length = 0;
+    if (wormhole) scene.remove(wormhole);
+    isOrbiting = false;
+    isScanning = false;
+    orbitTarget = null;
+    closestOrbitableBody = null;
+    trajectoryPoints.length = 0;
+    thrusterParticles.length = 0;
+    systemIndex++;
+    sun.material.color.setHSL((systemIndex * 0.2) % 1, 0.9, 0.7);
+    createPlanets();
+    createWormhole();
+    rebuildHUDIndicators();
+    spacecraft.position.set(150, 0, 0);
+    spacecraft.userData.velocity.set(0, 25);
+    spacecraft.userData.angle = Math.PI / 2;
+    spacecraft.rotation.z = spacecraft.userData.angle;
+    gameMode = 'solarSystem';
+}
+
+init();
+    </script>
+</body>
+</html>
